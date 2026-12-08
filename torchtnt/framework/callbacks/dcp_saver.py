@@ -231,6 +231,8 @@ class DistributedCheckpointSaver(BaseCheckpointer):
         async_checkpoint: Whether to perform asynchronous checkpointing. Default: ``True``.
         knob_options: Additional keyword options for StorageWriter. <https://pytorch.org/docs/stable/distributed.checkpoint.html#torch.distributed.checkpoint.StorageWriter/>
         file_system: File system used to delete surplus checkpoints. If None, it is resolved from ``dirpath`` through the fsspec registry.
+        async_checkpoint_process_group: Process group for the collectives of asynchronous saves, which DCP runs on a background thread. If None, ``process_group`` is used.
+            Pass a group that nothing else uses (e.g. ``dist.new_group(backend="gloo")``): collectives issued on one group from two threads can be ordered differently on each rank and hang.
 
     Note:
         If torch.distributed is available, there should be a process group is initialized. In this case DCP assumes the intention is to save/load checkpoints in distributed fashion.
@@ -261,6 +263,7 @@ class DistributedCheckpointSaver(BaseCheckpointer):
         async_checkpoint: bool = False,
         knob_options: Optional[KnobOptions] = None,
         file_system: Optional[fsspec.AbstractFileSystem] = None,
+        async_checkpoint_process_group: Optional[dist.ProcessGroup] = None,
     ) -> None:
         super().__init__(
             dirpath=dirpath,
@@ -278,6 +281,7 @@ class DistributedCheckpointSaver(BaseCheckpointer):
 
         self._knob_options: KnobOptions = knob_options or KnobOptions()
         self._prev_snapshot: Optional[Future] = None
+        self._async_checkpoint_process_group = async_checkpoint_process_group
 
     def _on_checkpoint_save_complete(
         self,
@@ -359,7 +363,7 @@ class DistributedCheckpointSaver(BaseCheckpointer):
                     dcp.async_save(
                         state_dict={"app_state": MultiStateful(app_state)},
                         checkpoint_id=checkpoint_id,
-                        process_group=self._process_group,
+                        process_group=self._async_save_process_group(),
                         storage_writer=storage_writer,
                         planner=planner,
                         async_stager=stager,
@@ -385,6 +389,11 @@ class DistributedCheckpointSaver(BaseCheckpointer):
                 self._on_checkpoint_save_complete(checkpoint_id, metadata)
 
         return True
+
+    def _async_save_process_group(self) -> Optional[dist.ProcessGroup]:
+        if self._async_checkpoint_process_group is None:
+            return self._process_group
+        return self._async_checkpoint_process_group
 
     def _wait(self, log_warning: bool = True) -> None:
         """

@@ -687,6 +687,43 @@ class DistributedCheckpointSaverTest(unittest.TestCase):
             self.assertIsInstance(storage_writer, DummyStorageWriter)
 
     @patch("torchtnt.framework.callbacks.dcp_saver.dcp")
+    def test_async_checkpoint_process_group_is_used_only_for_async_saves(
+        self, mock_dist_cp: MagicMock
+    ) -> None:
+        async_process_group = MagicMock(spec=dist.ProcessGroup)
+        state = get_dummy_train_state()
+        unit = DummyTrainUnit(input_dim=2)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for async_checkpoint, async_pg, expected_save, expected_pg in (
+                (True, None, mock_dist_cp.async_save, None),
+                (
+                    True,
+                    async_process_group,
+                    mock_dist_cp.async_save,
+                    async_process_group,
+                ),
+                (False, async_process_group, mock_dist_cp.save, None),
+            ):
+                with self.subTest(async_checkpoint=async_checkpoint, async_pg=async_pg):
+                    mock_dist_cp.reset_mock()
+                    dcp_cb = DistributedCheckpointSaver(
+                        temp_dir,
+                        async_checkpoint=async_checkpoint,
+                        async_checkpoint_process_group=async_pg,
+                    )
+                    dcp_cb._checkpoint_impl(
+                        state=state,
+                        unit=unit,
+                        checkpoint_id=temp_dir,
+                        hook="on_train_epoch_end",
+                    )
+
+                    self.assertIs(
+                        expected_save.call_args.kwargs["process_group"], expected_pg
+                    )
+
+    @patch("torchtnt.framework.callbacks.dcp_saver.dcp")
     def test_restore_default_planner_storage_components(
         self, mock_dist_cp: MagicMock
     ) -> None:
