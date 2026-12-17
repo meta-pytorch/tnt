@@ -7,14 +7,26 @@
 
 
 import unittest
+from collections import defaultdict, namedtuple
+from dataclasses import dataclass, field
 from unittest import mock
 
 import torch
 from torchtnt.utils.device import (
+    copy_data_to_device,
     get_device_from_env,
     get_nvidia_smi_gpu_stats,
     get_psutil_cpu_stats,
 )
+
+
+_Pair = namedtuple("_Pair", ["first", "second"])
+
+
+@dataclass
+class _Batch:
+    inputs: torch.Tensor
+    targets: torch.Tensor = field(init=False)
 
 
 class DeviceTest(unittest.TestCase):
@@ -57,3 +69,47 @@ class DeviceTest(unittest.TestCase):
         self.assertGreaterEqual(gpu_stats["memory_free_mb"], 0)
         self.assertGreaterEqual(gpu_stats["temperature_gpu_celsius"], 0)
         self.assertGreaterEqual(gpu_stats["temperature_memory_celsius"], 0)
+
+    def test_copy_data_to_device_records_nested_tensors_in_stream(self) -> None:
+        """Every tensor copied, however deeply nested, is recorded in stream_to_record."""
+        dataclass_batch = _Batch(inputs=torch.tensor([1]))
+        dataclass_batch.targets = torch.tensor([2])
+        tensor_defaultdict = defaultdict(torch.Tensor, {"a": torch.tensor([3])})
+        data = {
+            "tensor": torch.tensor([4]),
+            "dict": {"inner": {"tensor": torch.tensor([5])}},
+            "list": [torch.tensor([6]), [torch.tensor([7])]],
+            "tuple": (torch.tensor([8]),),
+            "named_tuple": _Pair(first=torch.tensor([9]), second=torch.tensor([10])),
+            "dataclass": dataclass_batch,
+            "defaultdict": tensor_defaultdict,
+            "string": "unchanged",
+        }
+        expected = [
+            data["tensor"],
+            data["dict"]["inner"]["tensor"],
+            data["list"][0],
+            data["list"][1][0],
+            data["tuple"][0],
+            data["named_tuple"].first,
+            data["named_tuple"].second,
+            dataclass_batch.inputs,
+            dataclass_batch.targets,
+            tensor_defaultdict["a"],
+        ]
+        stream = mock.Mock(spec=torch.cuda.Stream)
+        recorded: list[tuple[torch.Tensor, object]] = []
+
+        def record_stream(tensor: torch.Tensor, recorded_stream: object) -> None:
+            recorded.append((tensor, recorded_stream))
+
+        with mock.patch.object(
+            torch.Tensor, torch.Tensor.record_stream.__name__, new=record_stream
+        ):
+            # On CPU, `Tensor.to` returns the input tensor itself.
+            copy_data_to_device(data, torch.device("cpu"), stream_to_record=stream)
+
+        self.assertCountEqual(
+            [id(tensor) for tensor, _ in recorded], [id(t) for t in expected]
+        )
+        self.assertTrue(all(s is stream for _, s in recorded))

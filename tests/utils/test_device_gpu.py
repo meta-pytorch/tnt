@@ -305,3 +305,45 @@ class DeviceGPUTest(unittest.TestCase):
         self.assertEqual(torch.get_float32_matmul_precision(), "high")
         self.assertTrue(torch.backends.cudnn.allow_tf32)
         self.assertTrue(torch.backends.cuda.matmul.allow_tf32)
+
+    @skip_if_not_gpu
+    def test_copy_data_to_device_nested_batch_outlives_side_stream(self) -> None:
+        """Nested batches copied on a side stream, as AutoUnit prefetches them,
+        keep their memory until the consumer stream has read them."""
+        device = torch.device("cuda:0")
+        consumer_stream = torch.cuda.current_stream()
+        prefetch_stream = torch.cuda.Stream()
+        numel = 1024 * 1024
+        num_steps = 96
+        work = torch.randn(2048, 2048, device=device)
+        host_batches = [
+            {"pose": {"x": torch.full((numel,), float(i)).pin_memory()}}
+            for i in range(num_steps)
+        ]
+
+        def prefetch(step: int) -> Dict[str, Dict[str, torch.Tensor]]:
+            with torch.cuda.stream(prefetch_stream):
+                return copy_data_to_device(
+                    host_batches[step],
+                    device,
+                    stream_to_record=consumer_stream,
+                    non_blocking=True,
+                )
+
+        sums = []
+        next_batch = prefetch(0)
+        for step in range(num_steps):
+            consumer_stream.wait_stream(prefetch_stream)
+            # Drops the previous batch while the consumer stream may still read it.
+            batch = next_batch
+            if step + 1 < num_steps:
+                next_batch = prefetch(step + 1)
+            for _ in range(20):
+                work @ work
+            sums.append(batch["pose"]["x"].sum(dtype=torch.float64))
+        torch.cuda.synchronize()
+
+        corrupted = [
+            step for step, total in enumerate(sums) if total.item() != step * numel
+        ]
+        self.assertEqual(corrupted, [])
