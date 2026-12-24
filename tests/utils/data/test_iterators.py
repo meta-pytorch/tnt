@@ -27,3 +27,9 @@ class TestIterators(unittest.TestCase):
             StoppingMechanism.ALL_DATASETS_EXHAUSTED
             == StoppingMechanism.SMALLEST_DATASET_EXHAUSTED
         )
+
+    def test_stopping_mechanism_string_value(self) -> None:
+        mechanism = StoppingMechanism.ALL_DATASETS_EXHAUSTED
+        self.assertEqual(str(mechanism), "ALL_DATASETS_EXHAUSTED")
+        self.assertEqual(f"{mechanism}", "ALL_DATASETS_EXHAUSTED")
+        self.assertEqual(StoppingMechanism("ALL_DATASETS_EXHAUSTED"), mechanism)
