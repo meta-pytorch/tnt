@@ -12,6 +12,7 @@ import logging
 import random
 from abc import abstractmethod
 from dataclasses import dataclass
+from enum import Enum
 from itertools import cycle
 from typing import (
     Any,
@@ -27,16 +28,6 @@ from typing import (
     TYPE_CHECKING,
     Union,
 )
-
-from python.migrations.py310 import StrEnum310
-
-try:
-    from enum import StrEnum
-except ImportError:
-
-    class StrEnum(StrEnum310):
-        pass
-
 
 import torch
 import torch.distributed as dist
@@ -93,14 +84,16 @@ class MultiIterator(Iterator[Dict[str, Any]]):
         pass
 
 
-# pyrefly: ignore [invalid-inheritance]
-class StoppingMechanism(StrEnum):
+class StoppingMechanism(str, Enum):
     ALL_DATASETS_EXHAUSTED = "ALL_DATASETS_EXHAUSTED"
     SMALLEST_DATASET_EXHAUSTED = "SMALLEST_DATASET_EXHAUSTED"
     RESTART_UNTIL_ALL_DATASETS_EXHAUSTED = "RESTART_UNTIL_ALL_DATASETS_EXHAUSTED"
 
     # used with RandomizedBatchSampler
     WRAP_AROUND_UNTIL_KILLED = "WRAP_AROUND_UNTIL_KILLED"
+
+    def __str__(self) -> str:
+        return self.value
 
 
 @dataclass
