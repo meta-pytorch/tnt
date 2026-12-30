@@ -240,6 +240,13 @@ class AggregatedTimer(Timer):
         # Reset recorded durations to avoid storing data
         self.recorded_durations.clear()
 
+    def reset(self) -> None:
+        """
+        Reset the aggregated stats along with the recorded durations
+        """
+        super().reset()
+        self._aggregate_stats.clear()
+
     def _make_report(self) -> TimerReport:
         """
         Creates the report but considering that the data is aggregated in the correct structure.
