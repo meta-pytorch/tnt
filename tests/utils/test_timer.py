@@ -298,6 +298,39 @@ class TimerTest(unittest.TestCase):
         )
         self.assert_within_tolerance(total_percentage, 100.0, 1)
 
+    def test_aggregated_timer_reset(self) -> None:
+        timer = AggregatedTimer()
+        # perf_counter() is read at the start and at the end of each timing
+        with mock.patch(
+            "torchtnt.utils.timer.perf_counter", side_effect=[0.0, 2.0, 3.0, 6.0]
+        ):
+            with timer.time("action_1"):
+                pass
+            with timer.time("action_1"):
+                pass
+        report_before_reset = timer._make_report()
+
+        timer.reset()
+        self.assertEqual(get_timer_summary(timer), get_timer_summary(AggregatedTimer()))
+
+        with mock.patch(
+            "torchtnt.utils.timer.perf_counter", side_effect=[10.0, 11.0, 12.0, 16.0]
+        ):
+            with timer.time("action_2"):
+                pass
+            with timer.time("action_1"):
+                pass
+        report = timer._make_report()
+        self.assertEqual(report.total_calls, 2)
+        self.assertEqual(report.total_duration, 5.0)
+        self.assertEqual(
+            {stats.action_name: stats.num_calls for stats in report.timed_action_stats},
+            {"action_1": 1, "action_2": 1},
+        )
+        # the report taken before the reset keeps its numbers
+        self.assertEqual(report_before_reset.timed_action_stats[0].num_calls, 2)
+        self.assertEqual(report_before_reset.timed_action_stats[0].total_duration, 5.0)
+
 
 class FullSyncPeriodicTimerTest(unittest.TestCase):
     @classmethod
