@@ -26,6 +26,7 @@ TSWA_avg_fn = Callable[[torch.Tensor, torch.Tensor, int], torch.Tensor]
 TSWA_multi_avg_fn = Callable[[List[torch.Tensor], List[torch.Tensor], int], None]
 
 
+# pyrefly: ignore [unbound-name]
 class AveragedModel(PyTorchAveragedModel):
     def __init__(
         self,
